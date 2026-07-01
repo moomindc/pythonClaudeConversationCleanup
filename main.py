@@ -12,22 +12,22 @@ def build_api_with_auth() -> tuple:
     api = ClaudeAPI(session_key)
     try:
         console.print("[dim]Connecting to Claude...[/dim]")
-        org_id = api.get_org_id()
+        org_id, account_info = api.get_org_id()
     except AuthError:
         console.print("[red]Session key is invalid or expired.[/red]")
         session_key = prompt_for_session_key()
         save_session_key(session_key)
         api = ClaudeAPI(session_key)
         try:
-            org_id = api.get_org_id()
+            org_id, account_info = api.get_org_id()
         except AuthError:
             console.print("[red]Authentication failed. Check your session key and try again.[/red]")
             sys.exit(1)
-    return api, org_id
+    return api, org_id, account_info
 
 
 def main():
-    api, org_id = build_api_with_auth()
+    api, org_id, account_info = build_api_with_auth()
 
     console.print("[dim]Loading conversations...[/dim]")
     try:
@@ -42,7 +42,7 @@ def main():
 
     conversations.sort(key=lambda c: c.get("updated_at", ""), reverse=True)
 
-    ui = ConversationListUI(conversations, api, org_id)
+    ui = ConversationListUI(conversations, api, org_id, account_info)
     ui.run()
 
 

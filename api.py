@@ -42,26 +42,38 @@ class ClaudeAPI:
         self.session.cookies.set("sessionKey", session_key, domain="claude.ai")
         self.session.cookies.set("anthropic-device-id", device_id, domain="claude.ai")
 
-    def get_org_id(self) -> str:
+    def get_org_id(self) -> tuple:
         resp = self.session.get(f"{BASE_URL}/bootstrap")
         if resp.status_code in (401, 403):
             raise AuthError("Session key is invalid or expired.")
         resp.raise_for_status()
         data = resp.json()
         try:
-            memberships = data["account"]["memberships"]
+            account = data["account"]
+            memberships = account["memberships"]
         except (KeyError, IndexError) as e:
             raise ValueError(f"Unexpected bootstrap response: {e}")
+
+        account_info = {
+            "email": account.get("email_address", ""),
+            "name": account.get("full_name") or account.get("display_name", ""),
+        }
 
         # Iterate memberships to find one with conversation access
         for m in memberships:
             org_id = m["organization"]["uuid"]
+            # Capture plan from the matching membership
+            capabilities = m.get("organization", {}).get("capabilities", [])
+            if "claude_pro" in capabilities or m.get("organization", {}).get("plan_type") == "pro":
+                account_info["plan"] = "Pro"
+            elif "claude_team" in capabilities or m.get("organization", {}).get("plan_type") == "team":
+                account_info["plan"] = "Team"
             test = self.session.get(
                 f"{BASE_URL}/organizations/{org_id}/chat_conversations_v2",
                 params={"limit": 1},
             )
             if test.ok:
-                return org_id
+                return org_id, account_info
 
         raise AuthError("No accessible organization found.")
 

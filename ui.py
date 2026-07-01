@@ -1,8 +1,15 @@
+import io
 import os
 import re
+import sys
 import msvcrt
 from datetime import datetime, timezone
 from rich.console import Console
+
+
+def sys_stdout_write(s: str) -> None:
+    sys.stdout.write(s)
+    sys.stdout.flush()
 
 console = Console()
 
@@ -10,15 +17,22 @@ HEADER_LINES = 4
 FOOTER_LINES = 2
 LINES_PER_ROW = 2
 
+# ANSI: move cursor to top-left without clearing
+_CURSOR_HOME = "\033[H"
+# ANSI: erase from cursor to end of line (used to overwrite shorter lines)
+_ERASE_EOL = "\033[K"
+
 
 class ConversationListUI:
-    def __init__(self, conversations: list, api, org_id: str):
+    def __init__(self, conversations: list, api, org_id: str, account_info: dict = None):
         self.conversations = conversations
         self.api = api
         self.org_id = org_id
+        self.account_info = account_info or {}
         self.selected = 0
         self.scroll_offset = 0
         self.status_msg = ""
+        self._first_render = True
 
     def _visible_rows(self) -> int:
         try:
@@ -52,28 +66,28 @@ class ConversationListUI:
             return text
         return text[: max_len - 1] + "…"
 
-    def render(self):
-        os.system("cls")
+    def _render_to_string(self) -> str:
+        buf = io.StringIO()
+        c = Console(file=buf, highlight=False, force_terminal=True)
 
         visible = self._visible_rows()
         total = len(self.conversations)
 
-        # Scroll to keep selection on screen
         if self.selected < self.scroll_offset:
             self.scroll_offset = self.selected
         elif self.selected >= self.scroll_offset + visible:
             self.scroll_offset = self.selected - visible + 1
 
-        console.print(
+        c.print(
             "[bold cyan]Claude Chat Cleanup[/bold cyan]  "
             f"[dim]{total} conversations[/dim]  "
-            "[dim]↑↓ navigate   Del delete   q quit[/dim]"
+            "[cyan]↑↓ navigate   Del delete   q quit[/cyan]"
         )
-        console.print()
+        c.print()
 
         if not self.conversations:
-            console.print("[yellow]No conversations found.[/yellow]")
-            return
+            c.print("[yellow]No conversations found.[/yellow]")
+            return buf.getvalue()
 
         slice_ = self.conversations[self.scroll_offset : self.scroll_offset + visible]
 
@@ -84,7 +98,6 @@ class ConversationListUI:
 
         title_max = max(20, min(40, width // 3))
         date_w = 12
-        # plain prefix: " " + title + "  " + date + " - "
         prefix_len = 1 + title_max + 2 + date_w + 3
         s1_max = max(0, width - prefix_len)
         s2_max = width - 1
@@ -103,22 +116,50 @@ class ConversationListUI:
             s2 = (" " + summary_raw[s1_max:]).ljust(width)
 
             if idx == self.selected:
-                console.print(f"[bold reverse] [green]{t}[/green]  [yellow]{d}[/yellow] - {s1}[/bold reverse]")
-                console.print(f"[bold reverse]{s2}[/bold reverse]")
+                c.print(f"[bold reverse] [dark_green]{t}[/dark_green]  [cyan]{d}[/cyan] - [dim]{s1}[/dim][/bold reverse]")
+                c.print(f"[bold reverse][dim]{s2}[/dim][/bold reverse]")
             else:
-                console.print(f" [green]{t}[/green]  [yellow]{d}[/yellow] - {s1}")
-                console.print(s2)
+                c.print(f" [dark_green]{t}[/dark_green]  [cyan]{d}[/cyan] - [dim]{s1}[/dim]")
+                c.print(f"[dim]{s2}[/dim]")
 
-        console.print()
+        c.print()
+
+        # Build account label
+        acct_parts = []
+        if self.account_info.get("email"):
+            acct_parts.append(self.account_info["email"])
+        if self.account_info.get("plan"):
+            acct_parts.append(self.account_info["plan"])
+        acct_label = "  [dim]|  " + "  ·  ".join(acct_parts) + "[/dim]" if acct_parts else ""
+
         if total > visible:
-            console.print(
+            c.print(
                 f"[dim]Rows {self.scroll_offset + 1}–"
-                f"{min(self.scroll_offset + visible, total)} of {total}[/dim]",
+                f"{min(self.scroll_offset + visible, total)} of {total}[/dim]"
+                f"{acct_label}",
                 end="  ",
             )
+        else:
+            if acct_label:
+                c.print(acct_label.strip(), end="  ")
         if self.status_msg:
-            console.print(f"[red]{self.status_msg}[/red]", end="")
-        print()
+            c.print(f"[red]{self.status_msg}[/red]", end="")
+        buf.write("\n")
+        return buf.getvalue()
+
+    def render(self):
+        if self._first_render:
+            os.system("cls")
+            self._first_render = False
+
+        frame = self._render_to_string()
+        # Move cursor to top-left, then write each line with EOL-erase to
+        # overwrite any leftover characters from the previous frame.
+        lines = frame.split("\n")
+        out_parts = [_CURSOR_HOME]
+        for line in lines:
+            out_parts.append(line + _ERASE_EOL + "\n")
+        sys_stdout_write("".join(out_parts))
 
     def _delete_selected(self):
         if not self.conversations:
@@ -155,5 +196,5 @@ class ConversationListUI:
 
             self.render()
 
-        os.system("cls")
+        sys_stdout_write("\033[2J\033[H")
         console.print("Goodbye!")
